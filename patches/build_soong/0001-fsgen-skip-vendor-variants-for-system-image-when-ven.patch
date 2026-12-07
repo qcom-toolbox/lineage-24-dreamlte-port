@@ -1,0 +1,42 @@
+From e278f6c6604055a56e0840544f332c53bac78204 Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 11:19:33 +0100
+Subject: [PATCH 1/2] fsgen: skip vendor variants for system image when vendor
+ is in system
+
+With TARGET_COPY_OUT_VENDOR := system/vendor, PartitionTag() reports
+"system" for vendor modules, so fsgen adds them to the generated system
+image, which then depends on them with the core image variant. Modules
+that are vendor-only but also recovery-available (e.g.
+android.hardware.health@2.1-impl, libstdc++_vendor) have no core variant
+and analysis fails with "missing variant". Make still installs them.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I1532b3c156a9c328cdd33d7eefe068c5ee609cb8
+---
+ fsgen/fsgen_mutators.go | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/fsgen/fsgen_mutators.go b/fsgen/fsgen_mutators.go
+index 080cb39dc9..52b6818b26 100644
+--- a/fsgen/fsgen_mutators.go
++++ b/fsgen/fsgen_mutators.go
+@@ -455,7 +455,14 @@ func collectDepsMutator(mctx android.BottomUpMutatorContext) {
+ 			android.VendorRamdiskVariation,
+ 			android.RecoveryVariation,
+ 		})
+-		if isEligibleForFsDeps(mctx) && !systemPartitionFalsePositive {
++		// With TARGET_COPY_OUT_VENDOR := system/vendor, vendor modules report the
++		// "system" partition, but the generated system image requests the core
++		// image variant, which vendor-only modules that are also recovery
++		// available (e.g. android.hardware.health@2.1-impl) do not have.
++		// Make still installs them into system.img.
++		vendorInSystem := installPartition == "system" && mctx.DeviceConfig().VendorPath() != "vendor" &&
++			m.ImageVariation().Variation == android.VendorVariation
++		if isEligibleForFsDeps(mctx) && !systemPartitionFalsePositive && !vendorInSystem {
+ 			appendDepIfAppropriate(mctx, fsGenState.fsDeps[installPartition], installPartition, android.NativeBridgeDisabled, mctx.ModuleName())
+ 		}
+ 	}
+-- 
+2.53.0
+

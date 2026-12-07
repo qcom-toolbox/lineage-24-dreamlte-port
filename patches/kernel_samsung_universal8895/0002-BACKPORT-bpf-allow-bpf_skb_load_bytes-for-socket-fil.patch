@@ -1,0 +1,32 @@
+From 8efe9286de1c47a71234976e9759b0181220ce1f Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 21:31:15 +0100
+Subject: [PATCH 2/3] BACKPORT: bpf: allow bpf_skb_load_bytes for socket
+ filters
+
+Upstream exposes bpf_skb_load_bytes() to BPF_PROG_TYPE_SOCKET_FILTER.
+Android 17's filterPowerSupplyEvents.o (health uevent filter, installed
+by base_vendor.mk) uses it; without it the platform bpfloader fails with
+"unknown func 26" and init reboots with bpfloader-failed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ net/core/filter.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/net/core/filter.c b/net/core/filter.c
+index 5e99d093..25d8f1ce 100644
+--- a/net/core/filter.c
++++ b/net/core/filter.c
+@@ -2800,6 +2800,8 @@ static const struct bpf_func_proto *
+ sk_filter_func_proto(enum bpf_func_id func_id)
+ {
+ 	switch (func_id) {
++	case BPF_FUNC_skb_load_bytes:
++		return &bpf_skb_load_bytes_proto;
+ 	case BPF_FUNC_skb_load_bytes_relative:
+ 		return &bpf_skb_load_bytes_relative_proto;
+ 	case BPF_FUNC_map_lookup_elem:
+-- 
+2.53.0
+

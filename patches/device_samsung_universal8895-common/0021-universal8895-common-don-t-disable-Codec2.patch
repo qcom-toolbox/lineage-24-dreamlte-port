@@ -1,0 +1,31 @@
+From 55a738056c69f0ff0be9daf2bc1c315f6bbf2c0c Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Fri, 6 Nov 2026 18:58:37 +0100
+Subject: [PATCH 21/22] universal8895-common: don't disable Codec2
+
+debug.stagefright.ccodec=0 limited media to OMX codecs. The OMX software
+codecs (OMX.google.*) are gone in Android 17, so with Codec2 disabled
+the codec list had no audio decoders at all and nothing could play
+(SoundPool "unable to load sound", NuPlayer "Failed to create
+audio/vorbis decoder").
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ system.prop | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/system.prop b/system.prop
+index 9397681..91a2524 100644
+--- a/system.prop
++++ b/system.prop
+@@ -25,7 +25,6 @@ ro.arch=exynos8895
+ #ro.hardware.keystore=mdfpp
+ 
+ # Media
+-debug.stagefright.ccodec=0
+ ro.config.systemaudiodebug=abox&codecdsp
+ 
+ # Factory Reset Protection
+-- 
+2.53.0
+

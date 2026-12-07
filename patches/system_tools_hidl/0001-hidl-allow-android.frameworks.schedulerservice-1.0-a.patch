@@ -1,0 +1,29 @@
+From c9280495b3f18717c7593bf5f727271dc631b0a0 Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Thu, 5 Nov 2026 18:42:50 +0100
+Subject: [PATCH] hidl: allow android.frameworks.schedulerservice@1.0 again
+
+Restored in frameworks/hardware/interfaces for the Exynos 8895 sensor
+hub HAL, which links against it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I5389cffb8d5f8b673f4941e587445ef594e68832
+---
+ build/hidl_interface.go | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/build/hidl_interface.go b/build/hidl_interface.go
+index b517e843..98616afd 100644
+--- a/build/hidl_interface.go
++++ b/build/hidl_interface.go
+@@ -898,6 +898,7 @@ var allAospHidlInterfaces = map[string]bool{
+ 	"android.frameworks.cameraservice.service@2.0": true,
+ 	"android.frameworks.cameraservice.service@2.1": true,
+ 	"android.frameworks.cameraservice.service@2.2": true,
++	"android.frameworks.schedulerservice@1.0":      true,
+ 	"android.frameworks.sensorservice@1.0":         true,
+ 	"android.frameworks.stats@1.0":                 true,
+ 	"android.frameworks.vr.composer@1.0":           true,
+-- 
+2.53.0
+

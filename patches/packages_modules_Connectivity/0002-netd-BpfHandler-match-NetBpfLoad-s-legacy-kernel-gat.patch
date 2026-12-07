@@ -1,0 +1,63 @@
+From 5de84dbaf8de6dc2e3f55ded135f000859596134 Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 21:57:01 +0100
+Subject: [PATCH 2/2] netd: BpfHandler: match NetBpfLoad's legacy-kernel gate
+
+Use the same ro.bpf.allow_legacy_kernel + <5.15 condition as NetBpfLoad,
+and skip the egress/ingress BPF_PROG_QUERY sanity aborts when the stats
+programs were not attached. On the Exynos 8895 4.4 kernel (reported as
+5.4 to the loader) the API 37 cgroup stats programs need 5.10, so they
+are skipped and netd aborted in libnetd_updatable_init.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I57daa9ee1f4a56ee6aa89b7d7e605b469c279986
+---
+ bpf/netd/BpfHandler.cpp | 17 ++++++++++-------
+ 1 file changed, 10 insertions(+), 7 deletions(-)
+
+diff --git a/bpf/netd/BpfHandler.cpp b/bpf/netd/BpfHandler.cpp
+index 556ed2dcab..32f704df1e 100644
+--- a/bpf/netd/BpfHandler.cpp
++++ b/bpf/netd/BpfHandler.cpp
+@@ -120,10 +120,10 @@ static Result<void> initPrograms(const char* cg2_path) {
+         return Error() << "kernel version < 4.9.0 is unsupported";
+     }
+ 
+-    // Local: legacy 4.9 devices opt in via the same prop as NetBpfLoad.
+-    const bool legacyKernel = !isAtLeastKernelVersion(4, 14) &&
++    // Local: legacy kernels opt in via the same prop (and limit) as NetBpfLoad.
++    const bool legacyKernel = !isAtLeastKernelVersion(5, 15) &&
+             android::base::GetBoolProperty("ro.bpf.allow_legacy_kernel", false);
+-    if (legacyKernel) ALOGW("ro.bpf.allow_legacy_kernel set: running on a pre-4.14 kernel.");
++    if (legacyKernel) ALOGW("ro.bpf.allow_legacy_kernel set: running on a legacy kernel.");
+ 
+     // U bumps the kernel requirement up to 4.14
+     if (!legacyKernel && isAtLeastU && !isAtLeastKernelVersion(4, 14)) {
+@@ -152,8 +152,9 @@ static Result<void> initPrograms(const char* cg2_path) {
+     RETURN_IF_NOT_OK(checkProgramAccessible(XT_BPF_DENYLIST_PROG_PATH));
+     RETURN_IF_NOT_OK(checkProgramAccessible(XT_BPF_EGRESS_PROG_PATH));
+     RETURN_IF_NOT_OK(checkProgramAccessible(XT_BPF_INGRESS_PROG_PATH));
+-    // Local: on legacy kernels the A17 cgroup stats programs (5.4+) aren't built for 4.9.
+-    if (legacyKernel && access(BPF_EGRESS_PROG_PATH, F_OK)) {
++    // Local: on legacy kernels the A17 cgroup stats programs (5.10+) aren't loaded.
++    const bool statsProgsAttached = !(legacyKernel && access(BPF_EGRESS_PROG_PATH, F_OK));
++    if (!statsProgsAttached) {
+         ALOGW("legacy kernel: no cgroup egress/ingress stats programs, skipping attach");
+     } else {
+         RETURN_IF_NOT_OK(attachProgramToCgroup(BPF_EGRESS_PROG_PATH, cg_fd, BPF_CGROUP_INET_EGRESS));
+@@ -217,8 +218,10 @@ static Result<void> initPrograms(const char* cg2_path) {
+ 
+         // This should trivially pass, since we just attached up above,
+         // but BPF_PROG_QUERY is only implemented on 4.19+ kernels.
+-        if (queryProgram(cg_fd, BPF_CGROUP_INET_EGRESS) <= 0) abort();
+-        if (queryProgram(cg_fd, BPF_CGROUP_INET_INGRESS) <= 0) abort();
++        if (statsProgsAttached) {
++            if (queryProgram(cg_fd, BPF_CGROUP_INET_EGRESS) <= 0) abort();
++            if (queryProgram(cg_fd, BPF_CGROUP_INET_INGRESS) <= 0) abort();
++        }
+         if (queryProgram(cg_fd, BPF_CGROUP_INET_SOCK_CREATE) <= 0) abort();
+         if (queryProgram(cg_fd, BPF_CGROUP_INET4_BIND) <= 0) abort();
+         if (queryProgram(cg_fd, BPF_CGROUP_INET6_BIND) <= 0) abort();
+-- 
+2.53.0
+

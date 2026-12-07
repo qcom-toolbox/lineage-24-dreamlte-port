@@ -1,0 +1,45 @@
+From 09d238e8376146aaaf0ce9acaa0e555b8c0dd4c8 Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 20:10:24 +0100
+Subject: [PATCH 14/22] universal8895-common: cgroups: make blkio and schedtune
+ optional
+
+Android 17's cgroups.json requires blkio, which this kernel lacks
+(no CONFIG_BLK_CGROUP), so SetupCgroups failed, apexd-bootstrap could
+not get a process group and init rebooted with
+bootstrap-apexd-failed. CONFIG_CGROUP_SCHEDTUNE is unset as well.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/cgroups.json | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/configs/cgroups.json b/configs/cgroups.json
+index d726fb7..a14bf8c 100644
+--- a/configs/cgroups.json
++++ b/configs/cgroups.json
+@@ -1,11 +1,20 @@
+ {
+   "Cgroups": [
++    {
++      "Controller": "blkio",
++      "Path": "/dev/blkio",
++      "Mode": "0775",
++      "UID": "system",
++      "GID": "system",
++      "Optional": true
++    },
+     {
+       "Controller": "schedtune",
+       "Path": "/dev/cpuset",
+       "Mode": "0755",
+       "UID": "system",
+-      "GID": "system"
++      "GID": "system",
++      "Optional": true
+     }
+   ]
+ }
+-- 
+2.53.0
+

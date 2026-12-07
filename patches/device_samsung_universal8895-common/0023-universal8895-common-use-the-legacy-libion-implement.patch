@@ -1,0 +1,27 @@
+From 0ce28c7ce1dc059a1becaaa76dc3c6f93386f138 Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Fri, 6 Nov 2026 22:02:08 +0100
+Subject: [PATCH] universal8895-common: use the legacy libion implementation
+
+Android 17's libion is a stub that fails every allocation unless
+libion.legacy_impl is set; the Exynos camera HAL allocates its
+buffers through it on this 4.4 ION kernel.
+---
+ BoardConfigCommon.mk | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index 145adbc..e1c81fc 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -36,6 +36,7 @@ $(call soong_config_set_bool,samsungCameraVars,usage_64bit,true)
+ TARGET_SCREEN_DENSITY := 480
+ # Only a HIDL mapper@2.0 exists; keep libui from requiring gralloc4+
+ $(call soong_config_set_bool,libui,legacy_gralloc,true)
++$(call soong_config_set_bool,libion,legacy_impl,true)
+ 
+ # Fingerprint
+ TARGET_SEC_FP_HAS_FINGERPRINT_GESTURES := true
+-- 
+2.53.0
+

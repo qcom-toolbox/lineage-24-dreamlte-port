@@ -1,0 +1,61 @@
+From 88d457404313fa141b357f98bf5aa1d31d242ec6 Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 19:21:09 +0100
+Subject: [PATCH 13/22] universal8895-common: VINTF: target FCM 7 for Android
+ 17
+
+Android 17 no longer ships framework compatibility matrices below FCM
+level 7, so check_vintf failed with "Cannot find framework matrix at
+FCM version 5". Bump the device manifest to 7 and declare the legacy
+HIDL HALs it still serves (health@2.1, bluetooth.audio@2.0), which no
+FCM 7+ matrix lists, in the device framework matrix. Verified with
+checkvintf --check-compat against the built images.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ framework_compatibility_matrix.xml | 20 ++++++++++++++++++++
+ manifest.xml                       |  2 +-
+ 2 files changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/framework_compatibility_matrix.xml b/framework_compatibility_matrix.xml
+index 84e3d01..9cef6f4 100644
+--- a/framework_compatibility_matrix.xml
++++ b/framework_compatibility_matrix.xml
+@@ -1,4 +1,24 @@
+ <compatibility-matrix version="2.0" type="framework">
++    <!-- Legacy HIDL HALs this device still ships; Android 17's framework
++         matrices (FCM 7+) no longer list them. -->
++    <hal format="hidl" optional="true">
++        <name>android.hardware.bluetooth.audio</name>
++        <transport>hwbinder</transport>
++        <version>2.0</version>
++        <interface>
++            <name>IBluetoothAudioProvidersFactory</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++    <hal format="hidl" optional="true">
++        <name>android.hardware.health</name>
++        <transport>hwbinder</transport>
++        <version>2.1</version>
++        <interface>
++            <name>IHealth</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
+     <hal format="hidl" optional="true">
+         <name>android.hardware.vibrator</name>
+         <transport>hwbinder</transport>
+diff --git a/manifest.xml b/manifest.xml
+index c8a0671..1d0420e 100644
+--- a/manifest.xml
++++ b/manifest.xml
+@@ -1,4 +1,4 @@
+-<manifest version="1.0" type="device" target-level="5">
++<manifest version="1.0" type="device" target-level="7">
+     <hal format="hidl">
+         <name>android.hardware.audio</name>
+         <transport>hwbinder</transport>
+-- 
+2.53.0
+

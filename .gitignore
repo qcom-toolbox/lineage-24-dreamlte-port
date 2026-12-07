@@ -1,0 +1,41 @@
+# Kernel build artifacts
+*.o
+*.ko
+*.a
+*.cmd
+*.mod
+*.mod.c
+*.order
+*.symvers
+*.dtb
+*.dtbo
+*.elf
+Module.symvers
+modules.builtin*
+.config
+.config.old
+.tmp_versions/
+.cache.mk
+Image
+Image.gz
+vmlinux*
+System.map
+include/config/
+include/generated/
+scripts/basic/fixdep
+scripts/kconfig/conf
+scripts/kconfig/*.o
+
+# AOSP/Android build output
+out/
+*.img
+
+# Editor/OS cruft
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Never commit extracted device firmware/proprietary blobs here
+firmware/
+proprietary/

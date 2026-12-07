@@ -1,0 +1,30 @@
+From 0d35667d03c4924586e2e959579aa9ae21b3836f Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Fri, 6 Nov 2026 18:58:52 +0100
+Subject: [PATCH 22/22] universal8895-common: kernel version without a trailing
+ +
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ BoardConfigCommon.mk | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index 33baaf7..145adbc 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -84,8 +84,10 @@ BOARD_USES_FULL_RECOVERY_IMAGE := true
+ BOARD_RAMDISK_USE_XZ := true
+ # Don't override HOSTCFLAGS: Lineage's sets the same glibc sysroot that its
+ # HOSTLDFLAGS links against (and already passes -fuse-ld=lld there).
++# LOCALVERSION= (defined, empty) keeps setlocalversion from appending "+"
+ TARGET_KERNEL_ADDITIONAL_FLAGS := \
+-    KBUILD_BUILD_USER=$(BUILD_USERNAME) KBUILD_BUILD_HOST=$(BUILD_HOSTNAME)
++    KBUILD_BUILD_USER=$(BUILD_USERNAME) KBUILD_BUILD_HOST=$(BUILD_HOSTNAME) \
++    LOCALVERSION=
+ 
+ # Kernel
+ # Lineage 24's kernel.mk only knows clang (LLVM=1). This 4.4 kernel predates
+-- 
+2.53.0
+

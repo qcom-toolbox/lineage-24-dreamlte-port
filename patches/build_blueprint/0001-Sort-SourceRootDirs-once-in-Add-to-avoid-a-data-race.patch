@@ -1,0 +1,43 @@
+From 2d4a82d67e8d4a2090f3173ba34a1b933f64cef2 Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 11:16:15 +0100
+Subject: [PATCH] Sort SourceRootDirs once in Add() to avoid a data race
+
+SourceRootDirAllowed() sorted the shared dirs slice in place on every
+call, and it runs from concurrent parse goroutines. As soon as the sort
+actually swaps entries (e.g. several PRODUCT_SOURCE_ROOT_DIRS entries of
+equal length), concurrent readers can observe torn strings and report
+bogus skip prefixes like "prebuilts/misc/".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I37480896d257f05d0aca9c015911c4888103638f
+---
+ context.go | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/context.go b/context.go
+index 790c2d2..6d9c232 100644
+--- a/context.go
++++ b/context.go
+@@ -270,12 +270,15 @@ type SourceRootDirs struct {
+ 
+ func (dirs *SourceRootDirs) Add(names ...string) {
+ 	dirs.dirs = append(dirs.dirs, names...)
++	// Sort here rather than in SourceRootDirAllowed: that is called from
++	// concurrent parse goroutines, and sorting the shared slice there races
++	// (torn string reads yield bogus prefixes once a swap actually happens).
++	sort.SliceStable(dirs.dirs, func(i, j int) bool {
++		return len(dirs.dirs[i]) < len(dirs.dirs[j])
++	})
+ }
+ 
+ func (dirs *SourceRootDirs) SourceRootDirAllowed(path string) (bool, string) {
+-	sort.Slice(dirs.dirs, func(i, j int) bool {
+-		return len(dirs.dirs[i]) < len(dirs.dirs[j])
+-	})
+ 	last := len(dirs.dirs)
+ 	for i := range dirs.dirs {
+ 		// iterate from longest paths (most specific)
+-- 
+2.53.0
+

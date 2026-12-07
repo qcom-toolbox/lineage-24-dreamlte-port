@@ -1,0 +1,42 @@
+From 1acd87fc38b5d1f58bc15d9444b58ad8e1a47d43 Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Thu, 5 Nov 2026 18:42:00 +0100
+Subject: [PATCH 20/22] universal8895-common: use the Samsung AIDL vibrator HAL
+
+The Lineage legacy HAL advertises CAP_ON_CALLBACK but never calls the
+completion callback, so Android 17 waits for its timeout before the next
+vibration and quick haptics (keyboard) come out with gaps. The Samsung
+HAL drives the same timed_output node, completes callbacks and adds
+amplitude control through timed_output/vibrator/intensity (MAX77865).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device-common.mk              | 2 +-
+ sepolicy/vendor/file_contexts | 1 +
+ 2 files changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/device-common.mk b/device-common.mk
+index aecebdf..8665ec0 100644
+--- a/device-common.mk
++++ b/device-common.mk
+@@ -359,7 +359,7 @@ PRODUCT_PACKAGES += \
+ 
+ # Vibrator
+ PRODUCT_PACKAGES += \
+-    android.hardware.vibrator-service.legacy
++    android.hardware.vibrator-service.samsung
+ 
+ # Wifi
+ PRODUCT_PACKAGES += \
+diff --git a/sepolicy/vendor/file_contexts b/sepolicy/vendor/file_contexts
+index 2e603a3..7661fcd 100644
+--- a/sepolicy/vendor/file_contexts
++++ b/sepolicy/vendor/file_contexts
+@@ -167,3 +167,4 @@
+ /(vendor|system/vendor)/lib64/android.hardware.graphics.allocator@2.0.so      u:object_r:same_process_hal_file:s0
+ /(vendor|system/vendor)/lib64/android.hardware.graphics.allocator@3.0.so      u:object_r:same_process_hal_file:s0
+ /(vendor|system/vendor)/lib64/android.hardware.graphics.allocator@4.0.so      u:object_r:same_process_hal_file:s0
++/(vendor|system/vendor)/bin/hw/android\.hardware\.vibrator-service\.samsung      u:object_r:hal_vibrator_default_exec:s0
+-- 
+2.53.0
+

@@ -1,0 +1,31 @@
+From 878cc6d537ea48d162c9297a893249c57aacea04 Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Thu, 5 Nov 2026 18:40:23 +0100
+Subject: [PATCH 3/3] dreamlte: plain kernel version string
+
+Match the stock Samsung kernel name: no local version suffix and no
+auto git suffix, so the kernel reports just its version (4.4.302).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/configs/exynos8895-dreamlte_defconfig | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/configs/exynos8895-dreamlte_defconfig b/arch/arm64/configs/exynos8895-dreamlte_defconfig
+index c66ca804..bd7f96ee 100644
+--- a/arch/arm64/configs/exynos8895-dreamlte_defconfig
++++ b/arch/arm64/configs/exynos8895-dreamlte_defconfig
+@@ -41,8 +41,8 @@ CONFIG_IRQ_WORK=y
+ CONFIG_INIT_ENV_ARG_LIMIT=32
+ CONFIG_CROSS_COMPILE=""
+ # CONFIG_COMPILE_TEST is not set
+-CONFIG_LOCALVERSION="-🇺🇦"
+-CONFIG_LOCALVERSION_AUTO=y
++CONFIG_LOCALVERSION=""
++# CONFIG_LOCALVERSION_AUTO is not set
+ CONFIG_DEFAULT_HOSTNAME="(none)"
+ CONFIG_SWAP=y
+ # CONFIG_SYSVIPC is not set
+-- 
+2.53.0
+

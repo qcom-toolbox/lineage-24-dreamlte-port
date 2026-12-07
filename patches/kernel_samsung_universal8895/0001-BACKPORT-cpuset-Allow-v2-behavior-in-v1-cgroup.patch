@@ -1,0 +1,124 @@
+From baea63fa0ae74a9b3f2665508204145e8d901988 Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 20:14:08 +0100
+Subject: [PATCH 1/3] BACKPORT: cpuset: Allow v2 behavior in v1 cgroup
+
+Backport of the upstream v4.17 change by Waiman Long: add the
+cpuset_v2_mode cgroup v1 mount option. Android 17's libprocessgroup
+mounts cpuset with "cpuset,noprefix,cpuset_v2_mode"; without the
+option the v1 parser treats it as an unknown subsystem and returns
+-ENOENT, so SetupCgroups fails and init reboots with
+bootstrap-apexd-failed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ include/linux/cgroup-defs.h |  5 +++++
+ kernel/cgroup.c             |  6 ++++++
+ kernel/cpuset.c             | 16 +++++++++++-----
+ 3 files changed, 22 insertions(+), 5 deletions(-)
+
+diff --git a/include/linux/cgroup-defs.h b/include/linux/cgroup-defs.h
+index 209c03fd..ac78637d 100644
+--- a/include/linux/cgroup-defs.h
++++ b/include/linux/cgroup-defs.h
+@@ -66,6 +66,11 @@ enum {
+ enum {
+ 	CGRP_ROOT_NOPREFIX	= (1 << 1), /* mounted subsystems have no named prefix */
+ 	CGRP_ROOT_XATTR		= (1 << 2), /* supports extended attributes */
++
++	/*
++	 * Enable cpuset controller in v1 cgroup to use v2 behavior.
++	 */
++	CGRP_ROOT_CPUSET_V2_MODE = (1 << 4),
+ };
+ 
+ /* cftype->flags */
+diff --git a/kernel/cgroup.c b/kernel/cgroup.c
+index b9b326fb..2c4e8544 100644
+--- a/kernel/cgroup.c
++++ b/kernel/cgroup.c
+@@ -1674,6 +1674,8 @@ static int cgroup_show_options(struct seq_file *seq,
+ 		seq_puts(seq, ",noprefix");
+ 	if (root->flags & CGRP_ROOT_XATTR)
+ 		seq_puts(seq, ",xattr");
++	if (root->flags & CGRP_ROOT_CPUSET_V2_MODE)
++		seq_puts(seq, ",cpuset_v2_mode");
+ 
+ 	spin_lock(&release_agent_path_lock);
+ 	if (strlen(root->release_agent_path))
+@@ -1738,6 +1740,10 @@ static int parse_cgroupfs_options(char *data, struct cgroup_sb_opts *opts)
+ 			opts->cpuset_clone_children = true;
+ 			continue;
+ 		}
++		if (!strcmp(token, "cpuset_v2_mode")) {
++			opts->flags |= CGRP_ROOT_CPUSET_V2_MODE;
++			continue;
++		}
+ 		if (!strcmp(token, "xattr")) {
+ 			opts->flags |= CGRP_ROOT_XATTR;
+ 			continue;
+diff --git a/kernel/cpuset.c b/kernel/cpuset.c
+index a045358a..73333443 100644
+--- a/kernel/cpuset.c
++++ b/kernel/cpuset.c
+@@ -176,6 +176,12 @@ typedef enum {
+ } cpuset_flagbits_t;
+ 
+ /* convenient tests for these bits */
++static inline bool is_in_v2_mode(void)
++{
++	return cgroup_subsys_on_dfl(cpuset_cgrp_subsys) ||
++	      (cpuset_cgrp_subsys.root->flags & CGRP_ROOT_CPUSET_V2_MODE);
++}
++
+ static inline bool is_cpuset_online(struct cpuset *cs)
+ {
+ 	return test_bit(CS_ONLINE, &cs->flags) && !css_is_dying(&cs->css);
+@@ -914,7 +920,7 @@ static void update_cpumasks_hier(struct cpuset *cs, struct cpumask *new_cpus)
+ 		 * If it becomes empty, inherit the effective mask of the
+ 		 * parent, which is guaranteed to have some CPUs.
+ 		 */
+-		if (cgroup_subsys_on_dfl(cpuset_cgrp_subsys) &&
++		if (is_in_v2_mode() &&
+ 		    cpumask_empty(new_cpus))
+ 			cpumask_copy(new_cpus, parent->effective_cpus);
+ 
+@@ -932,7 +938,7 @@ static void update_cpumasks_hier(struct cpuset *cs, struct cpumask *new_cpus)
+ 		cpumask_copy(cp->effective_cpus, new_cpus);
+ 		spin_unlock_irq(&callback_lock);
+ 
+-		WARN_ON(!cgroup_subsys_on_dfl(cpuset_cgrp_subsys) &&
++		WARN_ON(!is_in_v2_mode() &&
+ 			!cpumask_equal(cp->cpus_allowed, cp->effective_cpus));
+ 
+ 		update_tasks_cpumask(cp);
+@@ -1194,7 +1200,7 @@ static void update_nodemasks_hier(struct cpuset *cs, nodemask_t *new_mems)
+ 		 * If it becomes empty, inherit the effective mask of the
+ 		 * parent, which is guaranteed to have some MEMs.
+ 		 */
+-		if (cgroup_subsys_on_dfl(cpuset_cgrp_subsys) &&
++		if (is_in_v2_mode() &&
+ 		    nodes_empty(*new_mems))
+ 			*new_mems = parent->effective_mems;
+ 
+@@ -1212,7 +1218,7 @@ static void update_nodemasks_hier(struct cpuset *cs, nodemask_t *new_mems)
+ 		cp->effective_mems = *new_mems;
+ 		spin_unlock_irq(&callback_lock);
+ 
+-		WARN_ON(!cgroup_subsys_on_dfl(cpuset_cgrp_subsys) &&
++		WARN_ON(!is_in_v2_mode() &&
+ 			!nodes_equal(cp->mems_allowed, cp->effective_mems));
+ 
+ 		update_tasks_nodemask(cp);
+@@ -2374,7 +2380,7 @@ static void cpuset_hotplug_workfn(struct work_struct *work)
+ 	static cpumask_t new_cpus;
+ 	static nodemask_t new_mems;
+ 	bool cpus_updated, mems_updated;
+-	bool on_dfl = cgroup_subsys_on_dfl(cpuset_cgrp_subsys);
++	bool on_dfl = is_in_v2_mode();
+ 
+ 	mutex_lock(&cpuset_mutex);
+ 
+-- 
+2.53.0
+

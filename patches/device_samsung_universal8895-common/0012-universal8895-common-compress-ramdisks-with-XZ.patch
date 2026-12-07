@@ -1,0 +1,30 @@
+From e2994c6f2e2e71e1cec55ca7158594f86773d82c Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 19:05:59 +0100
+Subject: [PATCH 12/22] universal8895-common: compress ramdisks with XZ
+
+recovery.img came out at 49514512 bytes, over the 48234496 byte
+partition, with a 34M uncompressed Image and a 15M gzip ramdisk.
+The kernel has CONFIG_RD_XZ=y.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ BoardConfigCommon.mk | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index 2ead21f..57c18c0 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -78,6 +78,8 @@ BOARD_KERNEL_SEPARATED_DT := true
+ TARGET_CUSTOM_DTBTOOL := dtbhtoolExynos
+ BOARD_ROOT_EXTRA_FOLDERS += efs cpefs
+ BOARD_USES_FULL_RECOVERY_IMAGE := true
++# The uncompressed 4.4 Image leaves little room; gzip overflows recovery.
++BOARD_RAMDISK_USE_XZ := true
+ # Don't override HOSTCFLAGS: Lineage's sets the same glibc sysroot that its
+ # HOSTLDFLAGS links against (and already passes -fuse-ld=lld there).
+ TARGET_KERNEL_ADDITIONAL_FLAGS := \
+-- 
+2.53.0
+

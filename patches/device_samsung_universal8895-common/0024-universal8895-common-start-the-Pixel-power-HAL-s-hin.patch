@@ -1,0 +1,28 @@
+From 494207000f00721e1a3f9fbdd52e9df3032d8c7a Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Fri, 6 Nov 2026 22:19:11 +0100
+Subject: [PATCH] universal8895-common: start the Pixel power HAL's hint thread
+
+The AIDL Pixel power HAL waits for vendor.powerhal.init=1 before it
+starts NodeLooperThread; nothing set it, so every boost (touch, launch,
+wake) was dropped.
+---
+ ramdisk/etc/init.samsungexynos8895.rc | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/ramdisk/etc/init.samsungexynos8895.rc b/ramdisk/etc/init.samsungexynos8895.rc
+index ac9250e..2ecf06c 100644
+--- a/ramdisk/etc/init.samsungexynos8895.rc
++++ b/ramdisk/etc/init.samsungexynos8895.rc
+@@ -973,6 +973,8 @@ service faced /system/bin/faced
+ 
+ on property:sys.boot_completed=1
+     swapon_all /vendor/etc/fstab.samsungexynos8895
++    # Let the Pixel power HAL start applying hints
++    setprop vendor.powerhal.init 1
+     setprop security.semdaemonfinish 0
+     start sem_daemon
+     # Change permission for A-Box firmware logs file & GPR dump
+-- 
+2.53.0
+

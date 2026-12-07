@@ -1,0 +1,42 @@
+From 9c81f0122055e805604a839816ca87ef6e709869 Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 11:48:04 +0100
+Subject: [PATCH 2/2] soong_build: cap the Go heap at 40G
+
+soong_build is started via env -i, so GOMEMLIMIT can't be set from the
+environment. Without a limit the GC lets the heap reach ~2x the live
+set and analysis OOMs on a 30G RAM + 32G swap host.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I2c82486219d6bfdf18be6bd0adebde7028f64633
+---
+ cmd/soong_build/main.go | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/cmd/soong_build/main.go b/cmd/soong_build/main.go
+index 335d3d8f2e..c289e60cff 100644
+--- a/cmd/soong_build/main.go
++++ b/cmd/soong_build/main.go
+@@ -22,6 +22,7 @@ import (
+ 	"os"
+ 	"path/filepath"
+ 	"runtime"
++	"runtime/debug"
+ 	"strings"
+ 	"time"
+ 
+@@ -316,6 +317,11 @@ func parseAvailableEnv() map[string]string {
+ func main() {
+ 	flag.Parse()
+ 
++	// soong_build runs under `env -i`, so GOMEMLIMIT can't be passed in.
++	// Cap the heap so the GC collects before growing to 2x the live set;
++	// otherwise analysis exhausts a 30G RAM + 32G swap build host.
++	debug.SetMemoryLimit(40 << 30)
++
+ 	if cmdlineArgs.Memprofile == "" {
+ 		// Go enables memory profile collection automatically if any references
+ 		// are linked in to the binary.
+-- 
+2.53.0
+

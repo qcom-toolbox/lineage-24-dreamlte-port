@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+    <!-- Samsung Galaxy S8 Exynos (SM-G950F, dreamlte, Exynos 8895).
+         Base: acroreiser's universal8895 trees (LineageOS 23.x / Android 16),
+         forward-ported to LineageOS 24.0 (Android 17). The dreamlte device
+         tree itself lives locally in device/samsung/dreamlte. -->
+    <remote name="acroreiser" fetch="https://github.com/acroreiser" />
+
+    <project name="android_device_samsung_universal8895-common" path="device/samsung/universal8895-common" remote="acroreiser" revision="lineage-23.0" />
+    <project name="android_kernel_samsung_universal8895" path="kernel/samsung/universal8895" remote="acroreiser" revision="lineage-23.2" clone-depth="1" sync-s="true" />
+    <project name="proprietary_vendor_samsung" path="vendor/samsung" remote="acroreiser" revision="lineage-23.0" clone-depth="1" />
+
+    <!-- GCC 4.9 for the downstream 4.4 kernel (TARGET_KERNEL_CLANG_COMPILE := false);
+         dropped from the Lineage manifest after 19.1 -->
+    <project name="LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9" path="prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9" remote="github" revision="lineage-19.1" clone-depth="1" />
+    <project name="LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9" path="prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9" remote="github" revision="lineage-19.1" clone-depth="1" />
+</manifest>

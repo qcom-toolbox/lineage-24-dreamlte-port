@@ -1,0 +1,36 @@
+From 467221eb36947af7ec13145aaeb751964fde74dc Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 11:17:12 +0100
+Subject: [PATCH 01/22] universal8895-common: camera: drop camera_headers for
+ Android 17
+
+Android 17 no longer defines the camera_headers library; include
+frameworks/av/camera/include directly for <camera/CameraParameters.h>.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hardware/camera/Android.bp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/hardware/camera/Android.bp b/hardware/camera/Android.bp
+index 89d399d..3213b39 100644
+--- a/hardware/camera/Android.bp
++++ b/hardware/camera/Android.bp
+@@ -34,6 +34,7 @@ cc_library_shared {
+     include_dirs: [
+         "frameworks/native/libs/nativewindow/include",
+         "frameworks/native/libs/arect/include",
++        "frameworks/av/camera/include",
+         "frameworks/av/camera/include/camera",
+         "frameworks/av/media/ndk/include",
+         "system/media/camera/include",
+@@ -41,6 +42,5 @@ cc_library_shared {
+ 
+     header_libs: [
+         "libnativebase_headers",
+-        "camera_headers",
+     ],
+ }
+-- 
+2.53.0
+

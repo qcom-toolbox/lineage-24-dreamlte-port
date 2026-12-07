@@ -1,0 +1,29 @@
+From 2c4d1980163e556ebe62ad128cc1fecdc933acd6 Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 11:23:33 +0100
+Subject: [PATCH 03/22] universal8895-common: type
+ samsungCameraVars.usage_64bit as bool
+
+hardware/samsung lineage-24.0 selects on it with bool keys.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ BoardConfigCommon.mk | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index 6c0d9ba..ca6e9bb 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -30,7 +30,7 @@ BOARD_BLUETOOTH_BDROID_BUILDCFG_INCLUDE_DIR := $(COMMON_PATH)/bluetooth
+ BOARD_HAVE_BLUETOOTH_BCM := true
+ 
+ ## Camera
+-$(call soong_config_set,samsungCameraVars,usage_64bit,true)
++$(call soong_config_set_bool,samsungCameraVars,usage_64bit,true)
+ 
+ # Display
+ TARGET_SCREEN_DENSITY := 480
+-- 
+2.53.0
+

@@ -1,0 +1,51 @@
+From e4e355486a5d76bee94f148f33b6ad22e5cdd5aa Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 17:34:45 +0100
+Subject: [PATCH 08/22] universal8895-common: build the 4.4 kernel with GCC 4.9
+ on Lineage 24
+
+Lineage 24's kernel.mk dropped TARGET_KERNEL_CLANG_COMPILE and always
+passes clang/LLVM=1. Set KERNEL_CROSS_COMPILE/KERNEL_CC to the GCC 4.9
+prebuilts, keep KERNEL_CLANG_TRIPLE empty, and use clang as HOSTCC.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ BoardConfigCommon.mk | 18 +++++++++++++++---
+ 1 file changed, 15 insertions(+), 3 deletions(-)
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index 37d1af3..fc9a0c3 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -83,13 +83,25 @@ TARGET_KERNEL_ADDITIONAL_FLAGS := \
+     KBUILD_BUILD_USER=$(BUILD_USERNAME) KBUILD_BUILD_HOST=$(BUILD_HOSTNAME)
+ 
+ # Kernel
+-TARGET_KERNEL_CLANG_COMPILE := false
+-TARGET_KERNEL_LLVM_BINUTILS := false
++# Lineage 24's kernel.mk only knows clang (LLVM=1). This 4.4 kernel predates
++# LLVM=1 and is built with GCC 4.9, so provide the toolchain explicitly:
++# KERNEL_CC/KERNEL_CROSS_COMPILE are only defaulted when left empty, and an
++# empty KERNEL_CLANG_TRIPLE keeps the kernel Makefile out of clang mode.
++# Host tools use clang, as host gcc is not on the build PATH.
+ TARGET_KERNEL_ARCH := arm64
+ TARGET_KERNEL_HEADER_ARCH := arm64
+ TOP_PATH := $(realpath $(TOP))
+ KERNEL_TOOLCHAIN := $(TOP_PATH)/prebuilts/gcc/$(HOST_OS)-x86/aarch64/aarch64-linux-android-4.9/bin
+-TARGET_KERNEL_CROSS_COMPILE_PREFIX := aarch64-linux-androidkernel-
++KERNEL_TOOLCHAIN_ARM32 := $(TOP_PATH)/prebuilts/gcc/$(HOST_OS)-x86/arm/arm-linux-androideabi-4.9/bin
++KERNEL_CROSS_COMPILE := \
++    CROSS_COMPILE=$(KERNEL_TOOLCHAIN)/aarch64-linux-android- \
++    CROSS_COMPILE_ARM32=$(KERNEL_TOOLCHAIN_ARM32)/arm-linux-androideabi-
++KERNEL_CC := \
++    CC=$(KERNEL_TOOLCHAIN)/aarch64-linux-android-gcc \
++    LD=$(KERNEL_TOOLCHAIN)/aarch64-linux-android-ld \
++    HOSTCC=clang \
++    HOSTCXX=clang++
++KERNEL_CLANG_TRIPLE :=
+ 
+ # Kernel config
+ TARGET_KERNEL_SOURCE := kernel/samsung/universal8895
+-- 
+2.53.0
+

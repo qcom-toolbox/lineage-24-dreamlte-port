@@ -1,0 +1,64 @@
+From 85dd269d30ffc472005b1f62628f2402413ce392 Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Thu, 5 Nov 2026 18:07:18 +0100
+Subject: [PATCH 17/22] universal8895-common: provide a tmpfs /metadata
+
+This device has no metadata partition, so aconfigd could not create its
+flag storage under /metadata/aconfig. Every aconfig lookup then failed
+and system_server died in AdvancedProtectionService with "Invalid
+feature flag". Create the mountpoint and mount a tmpfs at early-init,
+before aconfigd's early-init runs.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ BoardConfigCommon.mk                  | 4 ++++
+ ramdisk/etc/init.samsungexynos8895.rc | 5 +++++
+ sepolicy/vendor/init.te               | 4 ++++
+ 3 files changed, 13 insertions(+)
+
+diff --git a/BoardConfigCommon.mk b/BoardConfigCommon.mk
+index 6f8dc3d..33baaf7 100644
+--- a/BoardConfigCommon.mk
++++ b/BoardConfigCommon.mk
+@@ -138,6 +138,10 @@ TARGET_COPY_OUT_VENDOR := system/vendor
+ # Device Tree
+ BOARD_USES_DT := true
+ 
++# No metadata partition: only create the /metadata mountpoint, a tmpfs is
++# mounted there at early-init (see init.samsungexynos8895.rc)
++BOARD_USES_METADATA_PARTITION := true
++
+ # Renderscript
+ OVERRIDE_RS_DRIVER := libRSDriverArm.so
+ 
+diff --git a/ramdisk/etc/init.samsungexynos8895.rc b/ramdisk/etc/init.samsungexynos8895.rc
+index b5f7748..ac9250e 100644
+--- a/ramdisk/etc/init.samsungexynos8895.rc
++++ b/ramdisk/etc/init.samsungexynos8895.rc
+@@ -3,6 +3,11 @@ import /vendor/etc/init/hw/init.baseband.rc
+ import /vendor/etc/init/hw/init.samsung.rc
+ 
+ on early-init
++    # There is no metadata partition. aconfigd (flag storage), vold
++    # checkpointing, bootstat and apexd expect /metadata, so give them a
++    # tmpfs; aconfig rebuilds its maps on every boot.
++    mount tmpfs tmpfs /metadata nosuid nodev noexec mode=0755,uid=0,gid=0,size=32m
++    restorecon /metadata
+     mount cgroup cpuset /dev/cpuset cpuset
+ 
+ on init
+diff --git a/sepolicy/vendor/init.te b/sepolicy/vendor/init.te
+index e6d0326..d1282d5 100644
+--- a/sepolicy/vendor/init.te
++++ b/sepolicy/vendor/init.te
+@@ -64,3 +64,7 @@ set_prop(vendor_init, vold_prop)
+ allow vendor_init default_prop:file { read };
+ allow vendor_init vold_prop:file { read };
+ allow vendor_init cache_file:dir search;
++
++# tmpfs /metadata (no metadata partition): relabel its root at early-init
++allow init tmpfs:dir relabelfrom;
++allow init metadata_file:dir relabelto;
+-- 
+2.53.0
+

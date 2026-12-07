@@ -1,0 +1,39 @@
+From 382582372345afbea21b0099f1c50602b575195d Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 15:41:36 +0100
+Subject: [PATCH 06/22] universal8895-common: sepolicy: drop eden_runtime
+ hwservice
+
+device/samsung_slsi/sepolicy (lineage-24.0) now declares the type and
+its hwservice_contexts entry.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ sepolicy/vendor/hwservice.te       | 1 -
+ sepolicy/vendor/hwservice_contexts | 1 -
+ 2 files changed, 2 deletions(-)
+
+diff --git a/sepolicy/vendor/hwservice.te b/sepolicy/vendor/hwservice.te
+index c96ce33..8d27df2 100644
+--- a/sepolicy/vendor/hwservice.te
++++ b/sepolicy/vendor/hwservice.te
+@@ -2,6 +2,5 @@ type hal_sec_radio_hwservice, hwservice_manager_type;
+ type hal_sec_radio_bridge_hwservice, hwservice_manager_type;
+ type hal_sec_radio_channel_hwservice, hwservice_manager_type;
+ 
+-type hal_vendor_eden_runtime_hwservice, hwservice_manager_type;
+ type hal_vendor_multiframeprocessing_hwservice, hwservice_manager_type;
+ type hal_vendor_iva_hwservice, hwservice_manager_type;
+diff --git a/sepolicy/vendor/hwservice_contexts b/sepolicy/vendor/hwservice_contexts
+index f282fdb..a753af9 100644
+--- a/sepolicy/vendor/hwservice_contexts
++++ b/sepolicy/vendor/hwservice_contexts
+@@ -2,5 +2,4 @@ vendor.samsung.hardware.camera.provider::ISehCameraProvider u:object_r:hal_camer
+ vendor.samsung.hardware.gnss::ISecGnss                      u:object_r:hal_gnss_hwservice:s0
+ vendor.samsung.hardware.nfc::ISecNfc                        u:object_r:hal_nfc_hwservice:s0
+ vendor.samsung_slsi.hardware.MultiFrameProcessing20::IMultiFrameProcessing20 u:object_r:hal_vendor_multiframeprocessing_hwservice:s0
+-vendor.samsung_slsi.hardware.eden_runtime::IEdenruntime     u:object_r:hal_vendor_eden_runtime_hwservice:s0
+ vendor.samsung_slsi.hardware.iva::IIvaService               u:object_r:hal_vendor_iva_hwservice:s0
+-- 
+2.53.0
+

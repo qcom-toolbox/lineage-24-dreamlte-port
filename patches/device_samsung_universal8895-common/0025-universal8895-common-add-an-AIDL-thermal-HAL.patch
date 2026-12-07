@@ -1,0 +1,672 @@
+From 306c7f593bc5e4b3ed325be9990c8e5731a2f5d1 Mon Sep 17 00:00:00 2001
+From: qcom-toolbox <169756160+qcom-toolbox@users.noreply.github.com>
+Date: Sat, 7 Nov 2026 01:58:56 +0100
+Subject: [PATCH] universal8895-common: add an AIDL thermal HAL
+
+Android 17 had no thermal HAL on this device, so thermal status, battery
+temperature and throttling callbacks were missing. Report the CPU
+big/little, GPU, ISP and battery (also as skin) temperatures and the
+cooling devices; the kernel governor keeps doing the throttling.
+
+Also let the Pixel power HAL raise gpu_min_clock and talk to the
+thermal HAL.
+---
+ device-common.mk                              |   4 +
+ hardware/Android.bp                           |   1 +
+ hardware/thermal/Android.bp                   |  27 ++
+ hardware/thermal/Thermal.cpp                  | 361 ++++++++++++++++++
+ hardware/thermal/Thermal.h                    | 109 ++++++
+ ...ndroid.hardware.thermal-service.samsung.rc |   4 +
+ ...droid.hardware.thermal-service.samsung.xml |   7 +
+ hardware/thermal/service.cpp                  |  38 ++
+ sepolicy/vendor/hal_power_default.te          |   5 +
+ sepolicy/vendor/hal_thermal_default.te        |  12 +
+ 10 files changed, 568 insertions(+)
+ create mode 100644 hardware/thermal/Android.bp
+ create mode 100644 hardware/thermal/Thermal.cpp
+ create mode 100644 hardware/thermal/Thermal.h
+ create mode 100644 hardware/thermal/android.hardware.thermal-service.samsung.rc
+ create mode 100644 hardware/thermal/android.hardware.thermal-service.samsung.xml
+ create mode 100644 hardware/thermal/service.cpp
+ create mode 100644 sepolicy/vendor/hal_thermal_default.te
+
+diff --git a/device-common.mk b/device-common.mk
+index 8665ec0..2834bfa 100644
+--- a/device-common.mk
++++ b/device-common.mk
+@@ -216,6 +216,10 @@ PRODUCT_PROPERTY_OVERRIDES += ro.zygote.disable_gl_preload=1
+ PRODUCT_PACKAGES += \
+     android.hardware.power-service.pixel-libperfmgr
+ 
++# Thermal
++PRODUCT_PACKAGES += \
++    android.hardware.thermal-service.samsung
++
+ PRODUCT_COPY_FILES += \
+     $(COMMON_PATH)/configs/power/powerhint.json:$(TARGET_COPY_OUT_VENDOR)/etc/powerhint.json
+ 
+diff --git a/hardware/Android.bp b/hardware/Android.bp
+index 0b7bd69..fffb326 100644
+--- a/hardware/Android.bp
++++ b/hardware/Android.bp
+@@ -1,3 +1,4 @@
+ subdirs = [
+     "camera",
++    "thermal",
+ ]
+diff --git a/hardware/thermal/Android.bp b/hardware/thermal/Android.bp
+new file mode 100644
+index 0000000..09a817d
+--- /dev/null
++++ b/hardware/thermal/Android.bp
+@@ -0,0 +1,27 @@
++//
++// Copyright (C) 2026 The LineageOS Project
++//
++// SPDX-License-Identifier: Apache-2.0
++//
++
++cc_binary {
++    name: "android.hardware.thermal-service.samsung",
++    relative_install_path: "hw",
++    vendor: true,
++    init_rc: ["android.hardware.thermal-service.samsung.rc"],
++    vintf_fragments: ["android.hardware.thermal-service.samsung.xml"],
++    srcs: [
++        "service.cpp",
++        "Thermal.cpp",
++    ],
++    shared_libs: [
++        "libbase",
++        "libbinder_ndk",
++        "liblog",
++        "android.hardware.thermal-V3-ndk",
++    ],
++    cflags: [
++        "-Wall",
++        "-Werror",
++    ],
++}
+diff --git a/hardware/thermal/Thermal.cpp b/hardware/thermal/Thermal.cpp
+new file mode 100644
+index 0000000..a959d24
+--- /dev/null
++++ b/hardware/thermal/Thermal.cpp
+@@ -0,0 +1,361 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Thermal HAL for Exynos 8895. The kernel's thermal governor already does
++// the actual throttling; this reports the sensors and cooling state to
++// Android (thermal status, battery temperature, throttling callbacks).
++
++#define LOG_TAG "android.hardware.thermal-service.samsung"
++
++#include "Thermal.h"
++
++#include <android-base/file.h>
++#include <android-base/logging.h>
++#include <android-base/strings.h>
++
++#include <dirent.h>
++
++#include <algorithm>
++#include <chrono>
++#include <cmath>
++
++namespace aidl::android::hardware::thermal::impl::samsung {
++
++using ndk::ScopedAStatus;
++
++namespace {
++
++constexpr char kThermalDir[] = "/sys/class/thermal";
++constexpr char kBatteryTemp[] = "/sys/class/power_supply/battery/temp";
++constexpr auto kPollNormal = std::chrono::seconds(5);
++constexpr auto kPollHot = std::chrono::seconds(1);
++constexpr size_t kNumSeverity = static_cast<size_t>(ThrottlingSeverity::SHUTDOWN) + 1;
++
++// Hot thresholds per severity (NONE..SHUTDOWN), Celsius; NAN = unused.
++// SoC values follow the kernel DT trips (passive throttling at 81-88C,
++// hot at 115C); battery/skin values are conservative skin limits.
++using Thresholds = std::array<float, kNumSeverity>;
++constexpr Thresholds kSocThresholds = {NAN, NAN, 85, 95, 105, 110, 115};
++constexpr Thresholds kBatteryThresholds = {NAN, 42, 44, 46, 48, 52, 56};
++
++bool interfacesEqual(const std::shared_ptr<::ndk::ICInterface>& left,
++                     const std::shared_ptr<::ndk::ICInterface>& right) {
++    if (left == nullptr || right == nullptr || !left->isRemote() || !right->isRemote()) {
++        return left == right;
++    }
++    return left->asBinder() == right->asBinder();
++}
++
++bool readLong(const std::string& path, long* out) {
++    std::string buf;
++    if (!::android::base::ReadFileToString(path, &buf)) return false;
++    char* end = nullptr;
++    buf = ::android::base::Trim(buf);
++    long v = strtol(buf.c_str(), &end, 10);
++    if (buf.empty() || end == buf.c_str()) return false;
++    *out = v;
++    return true;
++}
++
++ThrottlingSeverity severityFor(float value, const Thresholds& t) {
++    size_t sev = 0;
++    for (size_t i = 1; i < kNumSeverity; i++) {
++        if (!std::isnan(t[i]) && value >= t[i]) sev = i;
++    }
++    return static_cast<ThrottlingSeverity>(sev);
++}
++
++// Map a kernel thermal zone / cooling device type to an Android type and
++// a stable name. Returns false for zones we don't report.
++bool classifyZone(const std::string& ktype, TemperatureType* type, std::string* name) {
++    std::string t = ktype;
++    std::transform(t.begin(), t.end(), t.begin(), ::tolower);
++    if (t.find("mngs") != std::string::npos) {
++        *type = TemperatureType::CPU;
++        *name = "cpu_big";
++    } else if (t.find("apo") != std::string::npos) {
++        *type = TemperatureType::CPU;
++        *name = "cpu_little";
++    } else if (t.find("gpu") != std::string::npos) {
++        *type = TemperatureType::GPU;
++        *name = "gpu";
++    } else if (t.find("isp") != std::string::npos) {
++        *type = TemperatureType::CAMERA;
++        *name = "isp";
++    } else {
++        return false;
++    }
++    return true;
++}
++
++bool classifyCdev(const std::string& ktype, CoolingType* type) {
++    std::string t = ktype;
++    std::transform(t.begin(), t.end(), t.begin(), ::tolower);
++    if (t.find("cpufreq") != std::string::npos || t.find("cpu") != std::string::npos) {
++        *type = CoolingType::CPU;
++    } else if (t.find("gpu") != std::string::npos) {
++        *type = CoolingType::GPU;
++    } else if (t.find("isp") != std::string::npos) {
++        *type = CoolingType::CAMERA;
++    } else {
++        *type = CoolingType::COMPONENT;
++    }
++    return true;
++}
++
++std::vector<std::string> listDir(const char* dir, const char* prefix) {
++    std::vector<std::string> out;
++    std::unique_ptr<DIR, decltype(&closedir)> d(opendir(dir), closedir);
++    if (!d) return out;
++    while (struct dirent* e = readdir(d.get())) {
++        if (::android::base::StartsWith(e->d_name, prefix)) out.push_back(e->d_name);
++    }
++    std::sort(out.begin(), out.end());
++    return out;
++}
++
++}  // namespace
++
++Thermal::Thermal() {
++    for (const auto& z : listDir(kThermalDir, "thermal_zone")) {
++        const std::string base = std::string(kThermalDir) + "/" + z;
++        std::string ktype;
++        if (!::android::base::ReadFileToString(base + "/type", &ktype)) continue;
++        ktype = ::android::base::Trim(ktype);
++        Sensor s;
++        if (!classifyZone(ktype, &s.type, &s.name)) {
++            LOG(INFO) << "ignoring thermal zone " << z << " (" << ktype << ")";
++            continue;
++        }
++        s.path = base + "/temp";
++        s.scale = 0.001f;
++        s.thresholds = kSocThresholds;
++        LOG(INFO) << "sensor " << s.name << " <- " << z << " (" << ktype << ")";
++        sensors_.push_back(s);
++    }
++
++    long probe;
++    if (readLong(kBatteryTemp, &probe)) {
++        // Samsung reports tenths of a degree. No skin NTC is exposed, so the
++        // battery doubles as the skin sensor the framework derives status from.
++        sensors_.push_back({TemperatureType::BATTERY, "battery", kBatteryTemp, 0.1f,
++                            kBatteryThresholds});
++        sensors_.push_back({TemperatureType::SKIN, "skin", kBatteryTemp, 0.1f,
++                            kBatteryThresholds});
++    } else {
++        LOG(WARNING) << "cannot read " << kBatteryTemp;
++    }
++
++    for (const auto& c : listDir(kThermalDir, "cooling_device")) {
++        const std::string base = std::string(kThermalDir) + "/" + c;
++        std::string ktype;
++        if (!::android::base::ReadFileToString(base + "/type", &ktype)) continue;
++        ktype = ::android::base::Trim(ktype);
++        Cdev cd;
++        classifyCdev(ktype, &cd.type);
++        cd.name = ktype;
++        cd.path = base + "/cur_state";
++        cdevs_.push_back(cd);
++    }
++
++    last_severity_.assign(sensors_.size(), ThrottlingSeverity::NONE);
++    poller_ = std::thread(&Thermal::pollLoop, this);
++}
++
++Thermal::~Thermal() {
++    {
++        std::lock_guard<std::mutex> lock(poll_mutex_);
++        stop_ = true;
++    }
++    poll_cv_.notify_all();
++    if (poller_.joinable()) poller_.join();
++}
++
++bool Thermal::readSensor(const Sensor& s, Temperature* out) const {
++    long raw;
++    if (!readLong(s.path, &raw)) return false;
++    out->type = s.type;
++    out->name = s.name;
++    out->value = raw * s.scale;
++    out->throttlingStatus = severityFor(out->value, s.thresholds);
++    return true;
++}
++
++void Thermal::pollLoop() {
++    std::unique_lock<std::mutex> lock(poll_mutex_);
++    while (!stop_) {
++        bool hot = false;
++        std::vector<Temperature> changed;
++        for (size_t i = 0; i < sensors_.size(); i++) {
++            Temperature t;
++            if (!readSensor(sensors_[i], &t)) continue;
++            if (t.throttlingStatus != ThrottlingSeverity::NONE) hot = true;
++            if (t.throttlingStatus != last_severity_[i]) {
++                last_severity_[i] = t.throttlingStatus;
++                changed.push_back(t);
++            }
++        }
++        if (!changed.empty()) {
++            std::lock_guard<std::mutex> cb_lock(thermal_callback_mutex_);
++            for (const auto& t : changed) {
++                LOG(INFO) << t.name << " " << t.value << "C -> severity "
++                          << static_cast<int>(t.throttlingStatus);
++                for (const auto& cb : thermal_callbacks_) {
++                    if (cb.type && *cb.type != t.type) continue;
++                    cb.callback->notifyThrottling(t);
++                }
++            }
++        }
++        poll_cv_.wait_for(lock, hot ? kPollHot : kPollNormal, [this] { return stop_; });
++    }
++}
++
++ScopedAStatus Thermal::getCoolingDevices(std::vector<CoolingDevice>* out_devices) {
++    return getCdevs(std::nullopt, out_devices);
++}
++
++ScopedAStatus Thermal::getCoolingDevicesWithType(CoolingType in_type,
++                                                 std::vector<CoolingDevice>* out_devices) {
++    return getCdevs(in_type, out_devices);
++}
++
++ScopedAStatus Thermal::getCdevs(std::optional<CoolingType> type,
++                                std::vector<CoolingDevice>* out) {
++    out->clear();
++    for (const auto& c : cdevs_) {
++        if (type && c.type != *type) continue;
++        long v;
++        if (!readLong(c.path, &v)) continue;
++        CoolingDevice d;
++        d.type = c.type;
++        d.name = c.name;
++        d.value = v;
++        out->push_back(d);
++    }
++    return ScopedAStatus::ok();
++}
++
++ScopedAStatus Thermal::getTemperatures(std::vector<Temperature>* out_temperatures) {
++    return getTemps(std::nullopt, out_temperatures);
++}
++
++ScopedAStatus Thermal::getTemperaturesWithType(TemperatureType in_type,
++                                               std::vector<Temperature>* out_temperatures) {
++    return getTemps(in_type, out_temperatures);
++}
++
++ScopedAStatus Thermal::getTemps(std::optional<TemperatureType> type,
++                                std::vector<Temperature>* out) {
++    out->clear();
++    for (const auto& s : sensors_) {
++        if (type && s.type != *type) continue;
++        Temperature t;
++        if (readSensor(s, &t)) out->push_back(t);
++    }
++    return ScopedAStatus::ok();
++}
++
++ScopedAStatus Thermal::getTemperatureThresholds(
++        std::vector<TemperatureThreshold>* out_temperatureThresholds) {
++    return getThresholds(std::nullopt, out_temperatureThresholds);
++}
++
++ScopedAStatus Thermal::getTemperatureThresholdsWithType(
++        TemperatureType in_type, std::vector<TemperatureThreshold>* out_temperatureThresholds) {
++    return getThresholds(in_type, out_temperatureThresholds);
++}
++
++ScopedAStatus Thermal::getThresholds(std::optional<TemperatureType> type,
++                                     std::vector<TemperatureThreshold>* out) {
++    out->clear();
++    for (const auto& s : sensors_) {
++        if (type && s.type != *type) continue;
++        TemperatureThreshold t;
++        t.type = s.type;
++        t.name = s.name;
++        t.hotThrottlingThresholds.assign(s.thresholds.begin(), s.thresholds.end());
++        t.coldThrottlingThresholds.assign(kNumSeverity, NAN);
++        out->push_back(t);
++    }
++    return ScopedAStatus::ok();
++}
++
++ScopedAStatus Thermal::registerThermalChangedCallback(
++        const std::shared_ptr<IThermalChangedCallback>& in_callback) {
++    return addCallback(in_callback, std::nullopt);
++}
++
++ScopedAStatus Thermal::registerThermalChangedCallbackWithType(
++        const std::shared_ptr<IThermalChangedCallback>& in_callback, TemperatureType in_type) {
++    return addCallback(in_callback, in_type);
++}
++
++ScopedAStatus Thermal::addCallback(const std::shared_ptr<IThermalChangedCallback>& cb,
++                                   std::optional<TemperatureType> type) {
++    if (cb == nullptr) {
++        return ScopedAStatus::fromExceptionCodeWithMessage(EX_ILLEGAL_ARGUMENT,
++                                                           "Invalid nullptr callback");
++    }
++    std::lock_guard<std::mutex> lock(thermal_callback_mutex_);
++    if (std::any_of(thermal_callbacks_.begin(), thermal_callbacks_.end(),
++                    [&](const CallbackSetting& c) { return interfacesEqual(c.callback, cb); })) {
++        return ScopedAStatus::fromExceptionCodeWithMessage(EX_ILLEGAL_ARGUMENT,
++                                                           "Callback already registered");
++    }
++    thermal_callbacks_.push_back({cb, type});
++    return ScopedAStatus::ok();
++}
++
++ScopedAStatus Thermal::unregisterThermalChangedCallback(
++        const std::shared_ptr<IThermalChangedCallback>& in_callback) {
++    if (in_callback == nullptr) {
++        return ScopedAStatus::fromExceptionCodeWithMessage(EX_ILLEGAL_ARGUMENT,
++                                                           "Invalid nullptr callback");
++    }
++    std::lock_guard<std::mutex> lock(thermal_callback_mutex_);
++    auto it = std::remove_if(thermal_callbacks_.begin(), thermal_callbacks_.end(),
++                             [&](const CallbackSetting& c) {
++                                 return interfacesEqual(c.callback, in_callback);
++                             });
++    if (it == thermal_callbacks_.end()) {
++        return ScopedAStatus::fromExceptionCodeWithMessage(EX_ILLEGAL_ARGUMENT,
++                                                           "Callback wasn't registered");
++    }
++    thermal_callbacks_.erase(it, thermal_callbacks_.end());
++    return ScopedAStatus::ok();
++}
++
++ScopedAStatus Thermal::registerCoolingDeviceChangedCallbackWithType(
++        const std::shared_ptr<ICoolingDeviceChangedCallback>& in_callback,
++        CoolingType /* in_type */) {
++    if (in_callback == nullptr) {
++        return ScopedAStatus::fromExceptionCodeWithMessage(EX_ILLEGAL_ARGUMENT,
++                                                           "Invalid nullptr callback");
++    }
++    return ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
++}
++
++ScopedAStatus Thermal::unregisterCoolingDeviceChangedCallback(
++        const std::shared_ptr<ICoolingDeviceChangedCallback>& /* in_callback */) {
++    return ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
++}
++
++ScopedAStatus Thermal::forecastSkinTemperature(int32_t /* forecastSeconds */,
++                                               float* /* _aidl_return */) {
++    return ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
++}
++
++}  // namespace aidl::android::hardware::thermal::impl::samsung
+diff --git a/hardware/thermal/Thermal.h b/hardware/thermal/Thermal.h
+new file mode 100644
+index 0000000..7fbedee
+--- /dev/null
++++ b/hardware/thermal/Thermal.h
+@@ -0,0 +1,109 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <array>
++#include <condition_variable>
++#include <memory>
++#include <mutex>
++#include <optional>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include <aidl/android/hardware/thermal/BnThermal.h>
++
++namespace aidl::android::hardware::thermal::impl::samsung {
++
++class Thermal : public BnThermal {
++  public:
++    Thermal();
++    ~Thermal();
++
++    ndk::ScopedAStatus getCoolingDevices(std::vector<CoolingDevice>* out_devices) override;
++    ndk::ScopedAStatus getCoolingDevicesWithType(CoolingType in_type,
++                                                 std::vector<CoolingDevice>* out_devices) override;
++
++    ndk::ScopedAStatus getTemperatures(std::vector<Temperature>* out_temperatures) override;
++    ndk::ScopedAStatus getTemperaturesWithType(TemperatureType in_type,
++                                               std::vector<Temperature>* out_temperatures) override;
++
++    ndk::ScopedAStatus getTemperatureThresholds(
++            std::vector<TemperatureThreshold>* out_temperatureThresholds) override;
++    ndk::ScopedAStatus getTemperatureThresholdsWithType(
++            TemperatureType in_type,
++            std::vector<TemperatureThreshold>* out_temperatureThresholds) override;
++
++    ndk::ScopedAStatus registerThermalChangedCallback(
++            const std::shared_ptr<IThermalChangedCallback>& in_callback) override;
++    ndk::ScopedAStatus registerThermalChangedCallbackWithType(
++            const std::shared_ptr<IThermalChangedCallback>& in_callback,
++            TemperatureType in_type) override;
++    ndk::ScopedAStatus unregisterThermalChangedCallback(
++            const std::shared_ptr<IThermalChangedCallback>& in_callback) override;
++
++    ndk::ScopedAStatus registerCoolingDeviceChangedCallbackWithType(
++            const std::shared_ptr<ICoolingDeviceChangedCallback>& in_callback,
++            CoolingType in_type) override;
++    ndk::ScopedAStatus unregisterCoolingDeviceChangedCallback(
++            const std::shared_ptr<ICoolingDeviceChangedCallback>& in_callback) override;
++
++    ndk::ScopedAStatus forecastSkinTemperature(int32_t forecastSeconds,
++                                               float* _aidl_return) override;
++
++  private:
++    struct Sensor {
++        TemperatureType type;
++        std::string name;
++        std::string path;
++        float scale;  // raw sysfs value -> Celsius
++        std::array<float, 7> thresholds;
++    };
++    struct Cdev {
++        CoolingType type;
++        std::string name;
++        std::string path;
++    };
++    struct CallbackSetting {
++        std::shared_ptr<IThermalChangedCallback> callback;
++        std::optional<TemperatureType> type;
++    };
++
++    bool readSensor(const Sensor& s, Temperature* out) const;
++    void pollLoop();
++    ndk::ScopedAStatus getTemps(std::optional<TemperatureType> type,
++                                std::vector<Temperature>* out);
++    ndk::ScopedAStatus getThresholds(std::optional<TemperatureType> type,
++                                     std::vector<TemperatureThreshold>* out);
++    ndk::ScopedAStatus getCdevs(std::optional<CoolingType> type, std::vector<CoolingDevice>* out);
++    ndk::ScopedAStatus addCallback(const std::shared_ptr<IThermalChangedCallback>& cb,
++                                   std::optional<TemperatureType> type);
++
++    std::vector<Sensor> sensors_;
++    std::vector<Cdev> cdevs_;
++    std::vector<ThrottlingSeverity> last_severity_;
++
++    std::mutex thermal_callback_mutex_;
++    std::vector<CallbackSetting> thermal_callbacks_;
++
++    std::mutex poll_mutex_;
++    std::condition_variable poll_cv_;
++    bool stop_ = false;
++    std::thread poller_;
++};
++
++}  // namespace aidl::android::hardware::thermal::impl::samsung
+diff --git a/hardware/thermal/android.hardware.thermal-service.samsung.rc b/hardware/thermal/android.hardware.thermal-service.samsung.rc
+new file mode 100644
+index 0000000..bb73fe3
+--- /dev/null
++++ b/hardware/thermal/android.hardware.thermal-service.samsung.rc
+@@ -0,0 +1,4 @@
++service vendor.thermal-hal /vendor/bin/hw/android.hardware.thermal-service.samsung
++    class hal
++    user system
++    group system
+diff --git a/hardware/thermal/android.hardware.thermal-service.samsung.xml b/hardware/thermal/android.hardware.thermal-service.samsung.xml
+new file mode 100644
+index 0000000..148ddbf
+--- /dev/null
++++ b/hardware/thermal/android.hardware.thermal-service.samsung.xml
+@@ -0,0 +1,7 @@
++<manifest version="1.0" type="device">
++    <hal format="aidl">
++        <name>android.hardware.thermal</name>
++        <version>3</version>
++        <fqname>IThermal/default</fqname>
++    </hal>
++</manifest>
+diff --git a/hardware/thermal/service.cpp b/hardware/thermal/service.cpp
+new file mode 100644
+index 0000000..576691a
+--- /dev/null
++++ b/hardware/thermal/service.cpp
+@@ -0,0 +1,38 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#define LOG_TAG "android.hardware.thermal-service.samsung"
++
++#include "Thermal.h"
++
++#include <android-base/logging.h>
++#include <android/binder_manager.h>
++#include <android/binder_process.h>
++
++using aidl::android::hardware::thermal::impl::samsung::Thermal;
++
++int main() {
++    ABinderProcess_setThreadPoolMaxThreadCount(0);
++    std::shared_ptr<Thermal> thermal = ndk::SharedRefBase::make<Thermal>();
++
++    const std::string instance = std::string() + Thermal::descriptor + "/default";
++    binder_status_t status =
++            AServiceManager_addService(thermal->asBinder().get(), instance.c_str());
++    CHECK_EQ(status, STATUS_OK);
++
++    ABinderProcess_joinThreadPool();
++    return EXIT_FAILURE;  // should not reach
++}
+diff --git a/sepolicy/vendor/hal_power_default.te b/sepolicy/vendor/hal_power_default.te
+index 36da3fc..dbf802e 100644
+--- a/sepolicy/vendor/hal_power_default.te
++++ b/sepolicy/vendor/hal_power_default.te
+@@ -9,3 +9,8 @@ allow hal_power_default sysfs_spi_writeable:file rw_file_perms;
+ allow hal_power_default sysfs_touchscreen_writable:dir r_dir_perms;
+ set_prop(hal_power_default, vendor_power_prop)
+ allow hal_power_default sysfs_gpu_writable:file w_file_perms;
++# gpu_min_clock is labeled sysfs_gpu by the shared Samsung policy
++allow hal_power_default sysfs_gpu:file w_file_perms;
++
++# libperfmgr reads thermal status
++hal_client_domain(hal_power_default, hal_thermal)
+diff --git a/sepolicy/vendor/hal_thermal_default.te b/sepolicy/vendor/hal_thermal_default.te
+new file mode 100644
+index 0000000..c304649
+--- /dev/null
++++ b/sepolicy/vendor/hal_thermal_default.te
+@@ -0,0 +1,12 @@
++# Battery temperature (also reported as the skin sensor)
++r_dir_file(hal_thermal_default, sysfs_battery)
++
++# /sys/class/thermal/* resolve into /sys/devices/virtual/thermal
++allow hal_thermal_default sysfs_virtual:dir search;
++# /sys/class/power_supply/battery resolves through a writable-labeled dir
++allow hal_thermal_default sysfs_battery_writable:dir search;
++# On this 4.4 kernel some thermal zone nodes keep the generic sysfs_virtual
++# label instead of sysfs_thermal, and battery/temp sits under the
++# writable-labeled battery directory.
++allow hal_thermal_default sysfs_virtual:file r_file_perms;
++allow hal_thermal_default sysfs_battery_writable:file r_file_perms;
+-- 
+2.53.0
+
